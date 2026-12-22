@@ -7,60 +7,51 @@
 
 Run `python3 -P -s main.py`. The encoder reads the sole `<id>.in` in
 `MAKEFUN_INPUT_DIR` (default `/input`) and writes `<id>.out` in
-`MAKEFUN_OUTPUT_DIR` (default `/output`). Each run includes its decimal
-length, so `aaabbc` becomes `a3b2c1`. LF and CRLF are stripped.
+`MAKEFUN_OUTPUT_DIR` (default `/output`). It accepts LF, CRLF or no line
+ending. Each run includes its decimal count, so `aaabbc` becomes `a3b2c1`.
 
 ## Approach
 
-The encoder looks for a repeat of the first 32 bytes within a short prefix.
-It verifies the entire input, including any partial final block, before using
-the period. A constant line needs only one count. For other periodic lines,
-the first and last letters of a block must differ so that runs stay separate
-across copies. Otherwise the ordinary scan handles the whole line.
+For inputs up to 64 bytes, itertools.groupby avoids building a token table.
+For larger inputs, a bounded search for the first 32 bytes suggests a period.
+A single repeated letter is verified by counting it across the entire input.
+For other periods, the block must end with a different letter than it starts
+with, and the reconstructed copies plus partial tail must match every byte.
+Then the encoder can repeat the encoded block and encode the tail separately.
 
-The scan reads integer byte values and appends a cached string for each run
-of length 1 through 32. Longer runs use decimal conversion on demand. A
-sentinel flushes the last run. One string join and one ASCII-compatible
-encoding produce the output. Tiny inputs and verified blocks use `groupby`
-to avoid building the table. Time and auxiliary space are both O(n).
+All other inputs use one byte scan. An extra byte outside the alphabet ends
+the last run. A table supplies strings for counts 1 through 32. Larger counts
+use decimal conversion on demand. The encoder joins the tokens once.
+Worst-case time and space are linear in input size.
 
 ## Local benchmark
 
-Run `python3 -P -s bench.py --quick` for subprocess checks, omit `--quick`
-to include in-process candidates, or use `--variants` for buffer and table
-comparisons on four workloads. The harness generates seeded fixtures at
-runtime, checks each answer against a simple byte loop, and runs one warm-up
-and five measured repetitions per case.
+`python3 -P -s bench.py` runs seven fresh processes per synthetic case and
+checks every output against an independent index-based encoder. The table
+shows child user plus system CPU time in milliseconds on Python 3.12.3,
+including startup and I/O. No null control was subtracted. Python 3.13 and
+the competition runner were unavailable for this measurement.
 
-Local CPython 3.12.3 child CPU milliseconds include startup and file I/O.
-The baseline used text `groupby`. Revision one used a 20-count cache and
-a uniform-input check. The final column comes from the verified-period
-version with a 32-count cache. Totals sum the first ten rows before rounding.
+| Case | Bytes | Min | Median |
+|---|---:|---:|---:|
+| single | 1 | 34.976 | 36.485 |
+| public-aaabbc | 6 | 35.361 | 43.278 |
+| public-abcd | 4 | 33.885 | 36.493 |
+| public-ten | 10 | 35.354 | 36.469 |
+| uniform | 900000 | 38.211 | 41.627 |
+| alternating | 205000 | 37.788 | 39.935 |
+| alphabet | 200000 | 38.502 | 41.422 |
+| partial | 604 | 35.197 | 36.732 |
+| merge | 301 | 35.183 | 36.120 |
+| broken | 1001 | 35.271 | 37.658 |
+| random-ab | 378000 | 64.979 | 65.539 |
+| random-az | 212000 | 56.204 | 58.032 |
+| mixed | 900000 | 90.143 | 91.683 |
+| digits | 900000 | 93.645 | 97.850 |
+| ternary | 704791 | 77.451 | 80.686 |
+| halving | 393000 | 65.408 | 66.046 |
 
-| Workload | Bytes | Baseline median | Revision one median | Final min | Final median |
-|---|---:|---:|---:|---:|---:|
-| Single | 1 | 46.990 | 38.281 | 36.620 | 39.019 |
-| Uniform | 900000 | 73.857 | 41.576 | 40.182 | 41.651 |
-| Alternating | 205000 | 172.886 | 56.509 | 38.896 | 39.214 |
-| Alphabet | 200000 | 177.716 | 66.568 | 40.819 | 40.872 |
-| Random a/b | 378000 | 174.516 | 70.485 | 65.994 | 68.381 |
-| Random a–z | 212000 | 186.281 | 61.275 | 55.381 | 57.051 |
-| Mixed | 900000 | 191.102 | 102.753 | 98.176 | 99.340 |
-| Digit boundaries | 900000 | 169.934 | 88.084 | 88.586 | 95.657 |
-| Ternary | 704791 | 178.872 | 79.913 | 76.214 | 77.249 |
-| Halving | 393000 | 161.827 | 68.550 | 68.364 | 72.979 |
-| **Total** | | **1533.981** | **673.994** | **609.232** | **631.413** |
-| aaabbc | 6 | 40.311 | 56.525 | 36.095 | 37.458 |
-| abcd | 4 | 38.823 | 38.130 | 35.161 | 37.464 |
-| Ten z | 10 | 37.665 | 36.708 | 37.881 | 46.195 |
-
-In the baseline run, sums of in-process medians were 949.4 ms for text
-`groupby`, 956.5 ms for bytes `groupby`, 537.3 ms for the plain oracle,
-and 292.2 ms for the cached loop. The four-workload comparison favored
-the 32-count string table (117.9 ms) over bytes join (141.5 ms), bytearray
-extend (140.5 ms), and preallocated slices (354.7 ms).
-
-The full candidate rerun passed all 13 cases and measured 694.790 ms for
-the ten subprocess medians, compared with 631.413 ms in the dedicated run.
-These are synthetic workloads. Startup varies locally, and the competition
-uses Python 3.13 and subtracts a null control.
+Counting the uniform byte avoids allocating a full repeated copy. Its median
+fell from 51.118 to 41.627 ms across runs. Startup also varied, and the
+unchanged digit-boundary scan went from 93.309 to 97.850 ms. These comparisons
+do not isolate the effect of the change.
